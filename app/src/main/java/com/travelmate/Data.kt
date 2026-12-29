@@ -74,6 +74,12 @@ abstract class TripDao {
 
     @Query("DELETE FROM Stop WHERE tripId=:tripId AND id=:id")
     abstract suspend fun deleteStop(tripId: Long, id: Long): Int
+
+    @Query("SELECT count(*) FROM Stop WHERE tripId=:tripId")
+    abstract fun countStops(tripId: Long): Flow<Int>
+
+    @Query("DELETE FROM Trip WHERE id=:tripId AND (SELECT count(*) FROM Stop WHERE tripId=:tripId)=:count")
+    abstract suspend fun deleteTrip(tripId: Long, count: Int): Int
 }
 
 @Database(entities = [Trip::class, Stop::class], version = 2,
@@ -102,6 +108,10 @@ class TravelRepository(private val dao: TripDao) {
     }
 
     suspend fun remove(stop: Stop) = dao.deleteStop(stop.tripId, stop.id)
+
+    fun countStops(trip: Trip) = dao.countStops(trip.id)
+
+    suspend fun remove(trip: Trip, count: Int) = dao.deleteTrip(trip.id, count)
 }
 
 class TravelModel(app: Application) : AndroidViewModel(app) {

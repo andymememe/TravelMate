@@ -115,9 +115,43 @@ class TravelTest {
         text("庭園").assertDoesNotExist()
     }
 
+    @Test fun cancelAndConfirmDeletion() {
+        create("保留", "京都", "2027-04-04", "2027-04-04")
+        tap("保留")
+        addStop("市集乙")
+        tap("旅行清單")
+        create("刪除測試", "東京", "2027-04-04", "2027-04-04")
+        tap("刪除測試")
+        addStop("庭園甲")
+        tap("刪除旅行")
+        ui.onNodeWithText("將一併刪除 1 筆活動", substring = true).assertIsDisplayed()
+        text("取消").performClick()
+        shown("庭園甲")
+        tap("刪除旅行")
+        text("確認刪除").performClick()
+        shown("我的旅行")
+        text("刪除測試").assertDoesNotExist()
+        tap("保留")
+        shown("市集乙")
+        tap("市集乙")
+        tap("刪除活動")
+        text("確認刪除").performClick()
+        shown("尚無安排")
+        tap("刪除旅行")
+        ui.onNodeWithText("將一併刪除 0 筆活動", substring = true).assertIsDisplayed()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        text("確認刪除").assertDoesNotExist()
+        shown("尚無安排")
+        tap("刪除旅行")
+        text("確認刪除").performClick()
+        shown("我的旅行")
+        text("保留").assertDoesNotExist()
+    }
+
     @Test fun reopenDatabase() = runBlocking {
         val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = "synthetic.db"
+        var removedId = 0L
         fun open() = Room.databaseBuilder(context, TravelDatabase::class.java, file).build()
         suspend fun withDatabase(block: suspend (TravelDatabase) -> Unit) {
             val db = open()
@@ -157,8 +191,18 @@ class TravelTest {
                 val trips = db.dao().trips().first()
                 assertEquals(listOf("乙", "春遊"), trips.map { it.name })
                 val id = trips.last().id
+                removedId = id
                 assertTrue(db.dao().stops(id, "2027-04-03").first().isEmpty())
                 assertEquals("庭園", db.dao().stops(id, "2027-04-04").first().single().name)
+                val repo = TravelRepository(db.dao())
+                assertEquals(0, repo.remove(trips.last(), 0))
+                assertEquals(1, repo.remove(trips.last(), 1))
+            }
+            withDatabase { db ->
+                val kept = db.dao().trips().first().single()
+                assertEquals("乙", kept.name)
+                assertEquals("市集", db.dao().stops(kept.id, "2027-04-03").first().single().name)
+                assertEquals(0, db.dao().countStops(removedId).first())
             }
         } finally {
             context.deleteDatabase(file)

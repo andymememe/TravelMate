@@ -68,7 +68,11 @@ private fun TravelApp(model: TravelModel) {
         }
         composable("trip/{id}") { entry ->
             val trip = list.find { it.id.toString() == entry.arguments!!.getString("id") }
-                ?: return@composable
+            if (trip == null) {
+                LaunchedEffect(entry) { if (nav.currentBackStackEntry == entry) nav.popBackStack() }
+                return@composable
+            }
+            var deleting by rememberSaveable { mutableStateOf(false) }
             val first = LocalDate.parse(trip.start)
             val last = LocalDate.parse(trip.end)
             var day by rememberSaveable(first, last) {
@@ -78,6 +82,9 @@ private fun TravelApp(model: TravelModel) {
                 Row {
                     TextButton({ nav.popBackStack() }) { Text("旅行清單") }
                     TextButton({ nav.navigate("edit/${trip.id}") }) { Text("編輯旅行") }
+                    TextButton({ deleting = true }) {
+                        Text("刪除旅行", color = MaterialTheme.colorScheme.error)
+                    }
                 }
                 Text("${trip.start}  –  ${trip.end}")
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween,
@@ -88,6 +95,16 @@ private fun TravelApp(model: TravelModel) {
                 }
                 HorizontalDivider()
                 Schedule(model.repository, trip, day.toString()) { day = LocalDate.parse(it) }
+            }
+            if (deleting) {
+                val count by remember(trip.id) { model.repository.countStops(trip) }
+                    .collectAsStateWithLifecycle(null)
+                count?.let { total ->
+                    DeleteDialog("刪除「${trip.name}」？\n${trip.start} 至 ${trip.end}\n將一併刪除 $total 筆活動，無法復原。",
+                        { deleting = false }) {
+                        if (model.repository.remove(trip, total) == 1) null else "活動已變更，請重新確認"
+                    }
+                }
             }
         }
     }

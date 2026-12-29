@@ -65,19 +65,18 @@ private fun StopForm(repository: TravelRepository, stop: Stop, tripName: String,
         }
         if (deleting) {
             DeleteDialog("刪除「${stop.name}」？", { deleting = false }) {
-                repository.remove(stop)
-                back()
+                if (repository.remove(stop) == 1) {
+                    back()
+                    null
+                } else "找不到這筆活動"
             }
         }
     }
 }
 
 @Composable
-fun DeleteDialog(message: String, cancel: () -> Unit, remove: suspend () -> Unit) {
+fun DeleteDialog(message: String, cancel: () -> Unit, remove: suspend () -> String?) {
     AlertDialog(onDismissRequest = cancel, title = { Text(message) }, confirmButton = {
-        SaveActions(cancel, "確認刪除") {
-            remove()
-            null
-        }
+        SaveActions(cancel, "確認刪除", remove)
     })
 }

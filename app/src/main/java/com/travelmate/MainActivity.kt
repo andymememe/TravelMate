@@ -97,12 +97,15 @@ private fun TravelApp(model: TravelModel) {
                 Schedule(model.repository, trip, day.toString()) { day = LocalDate.parse(it) }
             }
             if (deleting) {
-                val count by remember(trip.id) { model.repository.countStops(trip) }
-                    .collectAsStateWithLifecycle(null)
+                var count by remember(trip.id) { mutableStateOf<Counts?>(null) }
+                LaunchedEffect(trip.id) { count = model.repository.counts(trip) }
                 count?.let { total ->
-                    DeleteDialog("刪除「${trip.name}」？\n${trip.start} 至 ${trip.end}\n將一併刪除 $total 筆活動，無法復原。",
+                    DeleteDialog("刪除「${trip.name}」？\n${trip.start} 至 ${trip.end}\n將一併刪除 ${total.stops} 筆活動、${total.rides} 筆交通，無法復原。",
                         { deleting = false }) {
-                        if (model.repository.remove(trip, total) == 1) null else "活動已變更，請重新確認"
+                        if (model.repository.remove(trip, total) == 1) null else {
+                            count = model.repository.counts(trip)
+                            "紀錄已變更，請重新確認"
+                        }
                     }
                 }
             }

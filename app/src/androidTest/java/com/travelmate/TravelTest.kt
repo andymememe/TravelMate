@@ -148,6 +148,49 @@ class TravelTest {
         text("保留").assertDoesNotExist()
     }
 
+    private fun addFlight() {
+        tap("新增航班")
+        fill("航班號", "TM101")
+        fill("出發機場", "台北桃園")
+        fill("出發時間 HH:mm", "23:30")
+        fill("出發時區", "Asia/Taipei")
+        fill("抵達機場", "東京羽田")
+        fill("抵達日期 YYYY-MM-DD", "2027-04-02")
+        fill("抵達時間 HH:mm", "03:30")
+        fill("抵達時區", "Asia/Tokyo")
+        tap("儲存")
+        shown("23:30　出發　TM101")
+    }
+
+    @Test fun overnightFlight() {
+        create("航班測試", "東京", "2027-04-01", "2027-04-06")
+        tap("航班測試")
+        goToDay(0)
+        shown("尚無安排")
+        addFlight()
+        text("東京羽田").assertDoesNotExist()
+        tap("後一天")
+        shown("03:30　抵達　TM101")
+        tap("東京羽田")
+        fill("抵達日期 YYYY-MM-DD", "2027-04-03")
+        tap("儲存")
+        shown("23:30　出發　TM101")
+        tap("後一天")
+        shown("尚無安排")
+        tap("後一天")
+        shown("東京羽田")
+        tap("東京羽田")
+        tap("移除航班")
+        ui.onNode(hasText("取消") and hasAnyAncestor(isDialog()) and
+            hasAnySibling(hasText("確認刪除"))).performClick()
+        tap("移除航班")
+        text("確認刪除").performClick()
+        shown("尚無安排")
+        goToDay(0)
+        shown("2027-04-01")
+        shown("尚無安排")
+    }
+
     @Test fun reopenDatabase() = runBlocking {
         val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = "synthetic.db"
@@ -169,6 +212,17 @@ class TravelTest {
                 assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
                 val other = repo.trips.first().last()
                 val day = "2027-04-03"
+                val origin = Endpoint("桃園", trip.start, "23:30", "Asia/Taipei")
+                val flight = Transport(saved.id, "TM101", true, origin,
+                    Endpoint("羽田", "2027-04-02", "03:30", "Asia/Tokyo"))
+                val before = repo.counts(saved)
+                assertNull(repo.save(flight))
+                assertEquals(0, repo.remove(saved, before))
+                val ticket = repo.rides(saved.id, trip.start).first().single()
+                assertNotNull(repo.save(ticket.copy(tripId = other.id)))
+                assertEquals(0, repo.remove(ticket.copy(tripId = other.id)))
+                assertTrue(repo.save(saved.copy(start = day))!!.contains(trip.start))
+                assertEquals(1, repo.remove(ticket))
                 val garden = Stop(saved.id, "庭園", day, "10:00", "北門", "帶水")
                 assertNull(repo.save(garden))
                 repo.save(garden.copy(name = "早餐", time = "08:00"))
@@ -195,8 +249,8 @@ class TravelTest {
                 assertTrue(db.dao().stops(id, "2027-04-03").first().isEmpty())
                 assertEquals("庭園", db.dao().stops(id, "2027-04-04").first().single().name)
                 val repo = TravelRepository(db.dao())
-                assertEquals(0, repo.remove(trips.last(), 0))
-                assertEquals(1, repo.remove(trips.last(), 1))
+                assertEquals(0, repo.remove(trips.last(), Counts(0, 0)))
+                assertEquals(1, repo.remove(trips.last(), Counts(1, 0)))
             }
             withDatabase { db ->
                 val kept = db.dao().trips().first().single()

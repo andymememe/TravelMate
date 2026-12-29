@@ -17,7 +17,37 @@ fun Schedule(repository: TravelRepository, trip: Trip, day: String, select: (Str
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
     Button({ editing = 0L }) { Text("新增活動") }
     val entries = stops?.filter { it.day == day && it.tripId == trip.id } ?: return
-    if (entries.isEmpty()) Text("尚無安排")
+    val rides by remember(trip.id, day) { repository.rides(trip.id, day) }
+        .collectAsStateWithLifecycle(null)
+    val events = rides?.filter { it.tripId == trip.id }?.flatMap { ride ->
+        listOf(ride.start to ride, ride.end to ride)
+    }?.filter { it.first.day == day }?.sortedBy { it.first.instant() } ?: return
+    var rideId by rememberSaveable { mutableStateOf<Long?>(null) }
+    Button({ rideId = 0L }) { Text("新增航班") }
+    if (rideId != null) {
+        val point = Endpoint("", day, "", java.time.ZoneId.systemDefault().id)
+        val ride = if (rideId == 0L) Transport(trip.id, "", true, point, point)
+            else events.find { it.second.id == rideId }?.second
+        if (ride != null) {
+            Dialog({ rideId = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                Surface(Modifier.fillMaxSize()) {
+                    RideForm(repository, ride, trip.name, { rideId = null }, select)
+                }
+            }
+        }
+    }
+    if (entries.isEmpty() && events.isEmpty()) Text("尚無安排")
+    events.forEach { (point, ride) ->
+        val action = if (point == ride.start) "出發" else "抵達"
+        Card({ rideId = ride.id }, Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), Arrangement.spacedBy(6.dp)) {
+                Text("${point.time}　$action　${ride.number}", style = MaterialTheme.typography.titleLarge)
+                Text(point.place)
+                Text(point.zone + if (point.offset.isEmpty()) "" else " UTC${point.offset}")
+            }
+        }
+    }
+    if (entries.isNotEmpty()) Text("活動", style = MaterialTheme.typography.titleMedium)
     entries.forEach { stop ->
         Card({ editing = stop.id }, Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp), Arrangement.spacedBy(6.dp)) {
@@ -79,4 +109,56 @@ fun DeleteDialog(message: String, cancel: () -> Unit, remove: suspend () -> Stri
     AlertDialog(onDismissRequest = cancel, title = { Text(message) }, confirmButton = {
         SaveActions(cancel, "確認刪除", remove)
     })
+}
+
+@Composable
+private fun PointFields(label: String, original: Endpoint): Endpoint {
+    var place by rememberSaveable { mutableStateOf(original.place) }
+    var day by rememberSaveable { mutableStateOf(original.day) }
+    var time by rememberSaveable { mutableStateOf(original.time) }
+    var zone by rememberSaveable { mutableStateOf(original.zone) }
+    val point = Endpoint(place.trim(), day, time, zone.trim())
+    var offset by rememberSaveable(day, time, zone) { mutableStateOf(original.offset) }
+    Field("${label}機場", place) { place = it }
+    Field("${label}日期 YYYY-MM-DD", day) { day = it }
+    Field("${label}時間 HH:mm", time) { time = it }
+    Field("${label}時區", zone) { zone = it }
+    val offsets = point.offsets()
+    if (offsets.size < 2) return point
+    Text("當地時間重複，請選擇 UTC 偏移量")
+    Row {
+        offsets.forEach { option ->
+            FilterChip(offset == option.id, { offset = option.id }, { Text(option.id) })
+        }
+    }
+    return point.copy(offset = offset)
+}
+
+@Composable
+private fun RideForm(repository: TravelRepository, ride: Transport, tripName: String,
+                     back: () -> Unit, select: (String) -> Unit) {
+    var number by rememberSaveable { mutableStateOf(ride.number) }
+    var deleting by remember { mutableStateOf(false) }
+    Page(if (ride.id == 0L) "新增航班" else "編輯航班", tripName) {
+        Field("航班號", number) { number = it }
+        Text("依票面輸入兩地的當地時間與時區，例如 Asia/Taipei、Asia/Tokyo。")
+        val start = PointFields("出發", ride.start)
+        val end = PointFields("抵達", ride.end)
+        SaveActions(back) {
+            val error = repository.save(ride.copy(number = number.trim(), start = start, end = end))
+            if (error == null) select(start.day)
+            error
+        }
+        if (ride.id != 0L) {
+            TextButton({ deleting = true }) { Text("移除航班", color = MaterialTheme.colorScheme.error) }
+        }
+        if (deleting) {
+            DeleteDialog("移除「${ride.number}」的出發與抵達紀錄？", { deleting = false }) {
+                if (repository.remove(ride) == 1) {
+                    back()
+                    null
+                } else "找不到這筆交通"
+            }
+        }
+    }
 }

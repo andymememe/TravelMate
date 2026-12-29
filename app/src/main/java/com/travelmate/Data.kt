@@ -14,19 +14,70 @@ data class Trip(
     @PrimaryKey(autoGenerate = true) val id: Long = 0
 )
 
+@Entity(
+    foreignKeys = [ForeignKey(entity = Trip::class, parentColumns = ["id"],
+        childColumns = ["tripId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("tripId", "day", "time")]
+)
+data class Stop(
+    val tripId: Long, val name: String, val day: String, val time: String,
+    val place: String, val notes: String,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0
+)
+
 @Dao
-interface TripDao {
+abstract class TripDao {
     @Query("SELECT * FROM Trip ORDER BY start, id")
-    fun trips(): Flow<List<Trip>>
+    abstract fun trips(): Flow<List<Trip>>
 
     @Insert
-    suspend fun insert(trip: Trip): Long
+    abstract suspend fun insert(trip: Trip): Long
 
     @Update
-    suspend fun update(trip: Trip): Int
+    protected abstract suspend fun update(trip: Trip): Int
+
+    @Query("SELECT * FROM Stop WHERE tripId=:tripId AND day=:day ORDER BY time, id")
+    abstract fun stops(tripId: Long, day: String): Flow<List<Stop>>
+
+    @Query("SELECT * FROM Stop WHERE tripId=:tripId AND day NOT BETWEEN :first AND :last ORDER BY day, time")
+    protected abstract suspend fun outside(tripId: Long, first: String, last: String): List<Stop>
+
+    @Transaction
+    open suspend fun edit(trip: Trip): String? {
+        val affected = outside(trip.id, trip.start, trip.end)
+        if (affected.isNotEmpty()) {
+            return "請先移動或移除以下活動：\n" + affected.joinToString("\n") { "${it.day}　${it.name}" }
+        }
+        check(update(trip) == 1)
+        return null
+    }
+
+    @Query("SELECT * FROM Trip WHERE id=:id")
+    protected abstract suspend fun trip(id: Long): Trip?
+
+    @Insert
+    protected abstract suspend fun insertStop(stop: Stop)
+
+    @Query("UPDATE Stop SET name=:name, day=:day, time=:time, place=:place, notes=:notes WHERE tripId=:tripId AND id=:id")
+    protected abstract suspend fun updateStop(tripId: Long, id: Long, name: String, day: String,
+        time: String, place: String, notes: String): Int
+
+    @Transaction
+    open suspend fun saveStop(stop: Stop): String? {
+        val owner = trip(stop.tripId) ?: return "找不到這趟旅行"
+        if (!withinTrip(stop.day, owner.start, owner.end)) return "活動日期須在 ${owner.start} 至 ${owner.end} 之間"
+        if (stop.id == 0L) insertStop(stop)
+        else if (updateStop(stop.tripId, stop.id, stop.name, stop.day, stop.time, stop.place, stop.notes) != 1)
+            return "找不到這筆活動"
+        return null
+    }
+
+    @Query("DELETE FROM Stop WHERE tripId=:tripId AND id=:id")
+    abstract suspend fun deleteStop(tripId: Long, id: Long): Int
 }
 
-@Database(entities = [Trip::class], version = 1)
+@Database(entities = [Trip::class, Stop::class], version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)])
 abstract class TravelDatabase : RoomDatabase() {
     abstract fun dao(): TripDao
 }
@@ -34,11 +85,23 @@ abstract class TravelDatabase : RoomDatabase() {
 class TravelRepository(private val dao: TripDao) {
     val trips = dao.trips()
 
-    suspend fun save(trip: Trip) {
+    suspend fun save(trip: Trip): String? {
         require(trip.name.isNotBlank() && trip.destination.isNotBlank())
         require(validPeriod(trip.start, trip.end))
-        if (trip.id == 0L) dao.insert(trip) else check(dao.update(trip) == 1)
+        if (trip.id != 0L) return dao.edit(trip)
+        dao.insert(trip)
+        return null
     }
+
+    fun stops(tripId: Long, day: String) = dao.stops(tripId, day)
+
+    suspend fun save(stop: Stop): String? = when {
+        stop.name.isBlank() -> "請填寫活動名稱"
+        !validTime(stop.time) -> "請以 HH:mm 輸入有效時間"
+        else -> dao.saveStop(stop)
+    }
+
+    suspend fun remove(stop: Stop) = dao.deleteStop(stop.tripId, stop.id)
 }
 
 class TravelModel(app: Application) : AndroidViewModel(app) {

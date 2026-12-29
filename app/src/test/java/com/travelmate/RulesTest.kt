@@ -5,6 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RulesTest {
+    @Test fun localActivityBoundaries() {
+        assertTrue(validTime("00:00"))
+        assertTrue(validTime("23:59"))
+        assertFalse(validTime("24:00"))
+        assertFalse(validTime("9:00"))
+        assertFalse(validTime("10:70"))
+        assertTrue(withinTrip("2027-04-03", "2027-04-03", "2027-04-03"))
+        assertFalse(withinTrip("2027-04-07", "2027-04-01", "2027-04-06"))
+    }
+
     private val first = LocalDate.of(2027, 4, 1)
     private val last = first.plusDays(5)
 

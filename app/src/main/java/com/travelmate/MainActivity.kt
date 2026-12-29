@@ -87,7 +87,7 @@ private fun TravelApp(model: TravelModel) {
                     TextButton({ day = day.plusDays(1) }, enabled = day < last) { Text("後一天") }
                 }
                 HorizontalDivider()
-                Text("尚無安排")
+                Schedule(model.repository, trip, day.toString()) { day = LocalDate.parse(it) }
             }
         }
     }
@@ -124,17 +124,14 @@ private fun TripForm(trip: Trip?, repository: TravelRepository, back: () -> Unit
             when {
                 name.isBlank() || destination.isBlank() -> "請填寫旅行名稱與目的地"
                 !validPeriod(start, end) -> "請輸入有效日期，結束日不得早於開始日"
-                else -> {
-                    repository.save(Trip(name.trim(), destination.trim(), start, end, trip?.id ?: 0))
-                    null
-                }
+                else -> repository.save(Trip(name.trim(), destination.trim(), start, end, trip?.id ?: 0))
             }
         }
     }
 }
 
 @Composable
-fun SaveActions(back: () -> Unit, save: suspend () -> String?) {
+fun SaveActions(back: () -> Unit, label: String = "儲存", save: suspend () -> String?) {
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -152,7 +149,7 @@ fun SaveActions(back: () -> Unit, save: suspend () -> String?) {
                     if (error == null) back() else busy = false
                 }
             }
-        }, enabled = !busy) { Text("儲存") }
+        }, enabled = !busy) { Text(label) }
         TextButton(back, enabled = !busy) { Text("取消") }
     }
 }

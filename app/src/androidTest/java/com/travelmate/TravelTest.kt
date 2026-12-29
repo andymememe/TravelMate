@@ -57,6 +57,64 @@ class TravelTest {
         text("甲旅行").assertDoesNotExist()
     }
 
+    private fun goToDay(offset: Int) {
+        shown("前一天")
+        repeat(5) {
+            if (ui.onAllNodes(hasText("前一天") and isEnabled()).fetchSemanticsNodes().isNotEmpty())
+                tap("前一天")
+        }
+        repeat(offset) { tap("後一天") }
+    }
+
+    private fun addStop(name: String) {
+        tap("新增活動")
+        fill("活動名稱", name)
+        fill("當地時間 HH:mm", "10:00")
+        if (name == "庭園") {
+            fill("地點", "北門")
+            fill("備註", "帶水")
+        }
+        tap("儲存")
+        shown("旅行清單")
+        shown(name)
+    }
+
+    @Test fun moveAndProtect() {
+        create("京都散步", "京都", "2027-04-03", "2027-04-05")
+        tap("京都散步")
+        goToDay(1)
+        addStop("市集")
+        tap("旅行清單")
+        create("東京春遊 A", "東京", "2027-04-01", "2027-04-06")
+        tap("東京春遊 A")
+        goToDay(2)
+        addStop("庭園")
+        tap("庭園")
+        fill("活動日期 YYYY-MM-DD", "2027-04-07")
+        tap("儲存")
+        shown("活動日期須在 2027-04-01 至 2027-04-06 之間")
+        fill("活動日期 YYYY-MM-DD", "2027-04-04")
+        tap("儲存")
+        shown("2027-04-04")
+        shown("庭園")
+        shown("北門")
+        shown("帶水")
+        text("市集").assertDoesNotExist()
+        tap("前一天")
+        shown("尚無安排")
+        tap("編輯旅行")
+        fill("結束日期 YYYY-MM-DD", "2027-04-03")
+        tap("儲存")
+        shown("請先移動或移除以下活動：\n2027-04-04　庭園")
+        tap("取消")
+        shown("2027-04-01  –  2027-04-06")
+        tap("旅行清單")
+        tap("京都散步")
+        goToDay(1)
+        shown("市集")
+        text("庭園").assertDoesNotExist()
+    }
+
     @Test fun reopenDatabase() = runBlocking {
         val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = "synthetic.db"
@@ -75,9 +133,32 @@ class TravelTest {
                 repo.save(saved.copy(name = "春遊"))
                 val invalid = runCatching { repo.save(saved.copy(end = "2027-03-01")) }
                 assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
+                val other = repo.trips.first().last()
+                val day = "2027-04-03"
+                val garden = Stop(saved.id, "庭園", day, "10:00", "北門", "帶水")
+                assertNull(repo.save(garden))
+                repo.save(garden.copy(name = "早餐", time = "08:00"))
+                repo.save(garden.copy(name = "散步"))
+                repo.save(garden.copy(tripId = other.id, name = "市集"))
+                val ordered = repo.stops(saved.id, day).first()
+                assertEquals(listOf("早餐", "庭園", "散步"), ordered.map { it.name })
+                val moved = ordered[1].copy(day = "2027-04-04")
+                assertNotNull(repo.save(moved.copy(tripId = other.id)))
+                assertNull(repo.save(moved))
+                assertNotNull(repo.save(saved.copy(start = "2027-04-04")))
+                assertNotNull(repo.save(saved.copy(end = "2027-04-03")))
+                assertEquals(0, repo.remove(ordered[0].copy(tripId = other.id)))
+                assertEquals(1, repo.remove(ordered[0]))
+                assertEquals(1, repo.remove(ordered[2]))
+                assertNull(repo.save(saved.copy(name = "春遊", start = "2027-04-04")))
+                assertEquals("市集", repo.stops(other.id, day).first().single().name)
             }
             withDatabase { db ->
-                assertEquals(listOf("春遊", "乙"), db.dao().trips().first().map { it.name })
+                val trips = db.dao().trips().first()
+                assertEquals(listOf("乙", "春遊"), trips.map { it.name })
+                val id = trips.last().id
+                assertTrue(db.dao().stops(id, "2027-04-03").first().isEmpty())
+                assertEquals("庭園", db.dao().stops(id, "2027-04-04").first().single().name)
             }
         } finally {
             context.deleteDatabase(file)

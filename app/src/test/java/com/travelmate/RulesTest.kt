@@ -5,6 +5,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RulesTest {
+    @Test fun hotelNights() {
+        val first = "2027-04-02"
+        val next = "2027-04-03"
+        val change = "2027-04-04"
+        val last = "2027-04-06"
+        assertFalse(validStay(first, first))
+        assertFalse(validStay(next, first))
+        assertTrue(validStay(first, next))
+        assertTrue(coversNight(first, next, first))
+        assertFalse(coversNight(first, next, next))
+        assertFalse(overlaps(first, change, change, last))
+        assertTrue(overlaps(first, change, next, last))
+        assertTrue(overlaps(first, last, next, change))
+        assertFalse(coversNight(change, last, first))
+    }
+
     @Test fun ticketTimes() {
         val origin = Endpoint("桃園", "2027-04-01", "23:30", "Asia/Taipei")
         val arrival = Endpoint("羽田", "2027-04-02", "03:30", "Asia/Tokyo")

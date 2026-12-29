@@ -58,3 +58,12 @@ fun transportError(start: Endpoint, end: Endpoint): String? {
     }
     return if (end.instant()!! <= start.instant()!!) "抵達時間須晚於出發時間" else null
 }
+
+fun validStay(checkIn: String, checkOut: String) =
+    validPeriod(checkIn, checkOut) && checkIn < checkOut
+
+fun coversNight(checkIn: String, checkOut: String, day: String) =
+    day >= checkIn && day < checkOut
+
+fun overlaps(start: String, end: String, otherStart: String, otherEnd: String) =
+    start < otherEnd && otherStart < end

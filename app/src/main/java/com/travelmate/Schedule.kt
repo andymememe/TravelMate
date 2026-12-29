@@ -15,7 +15,6 @@ fun Schedule(repository: TravelRepository, trip: Trip, day: String, select: (Str
     val stops by remember(trip.id, day) { repository.stops(trip.id, day) }
         .collectAsStateWithLifecycle(null)
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
-    Button({ editing = 0L }) { Text("新增活動") }
     val entries = stops?.filter { it.day == day && it.tripId == trip.id } ?: return
     val rides by remember(trip.id, day) { repository.rides(trip.id, day) }
         .collectAsStateWithLifecycle(null)
@@ -23,7 +22,14 @@ fun Schedule(repository: TravelRepository, trip: Trip, day: String, select: (Str
         listOf(ride.start to ride, ride.end to ride)
     }?.filter { it.first.day == day }?.sortedBy { it.first.instant() } ?: return
     var rideId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val stays by remember(trip.id) { repository.stays(trip.id) }.collectAsStateWithLifecycle(null)
+    val hotels = stays?.filter { it.tripId == trip.id } ?: return
+    var stayId by rememberSaveable { mutableStateOf<Long?>(null) }
     var flight by rememberSaveable { mutableStateOf(true) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button({ editing = 0L }) { Text("新增活動") }
+        Button({ stayId = 0L }) { Text("新增住宿") }
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button({ flight = true; rideId = 0L }) { Text("新增航班") }
         Button({ flight = false; rideId = 0L }) { Text("新增車班") }
@@ -41,7 +47,38 @@ fun Schedule(repository: TravelRepository, trip: Trip, day: String, select: (Str
             }
         }
     }
-    if (entries.isEmpty() && events.isEmpty()) Text("尚無安排")
+    if (stayId != null) {
+        val stay = if (stayId == 0L) Stay(trip.id, "", "", day, "")
+            else remember(stayId) { hotels.find { it.id == stayId } }
+        if (stay != null) {
+            Dialog({ stayId = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                Surface(Modifier.fillMaxSize()) {
+                    StayForm(repository, stay, hotels, trip.name, { stayId = null }, select)
+                }
+            }
+        }
+    }
+    val leaving = hotels.filter { it.checkOut == day }
+    val arriving = hotels.filter { it.checkIn == day }
+    val tonight = hotels.filter { coversNight(it.checkIn, it.checkOut, day) }
+    if (tonight.isEmpty()) Text("今晚未訂房")
+    if (tonight.size > 1) Text("今晚住宿重疊", color = MaterialTheme.colorScheme.error)
+    tonight.forEach { stay ->
+        Card({ stayId = stay.id }, Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), Arrangement.spacedBy(4.dp)) {
+                Text("今晚住處　${stay.name}", style = MaterialTheme.typography.titleMedium)
+                Text(stay.address)
+            }
+        }
+    }
+    if (entries.isEmpty() && events.isEmpty() && leaving.isEmpty() && arriving.isEmpty())
+        Text("尚無安排")
+    leaving.forEach { stay ->
+        TextButton({ stayId = stay.id }) { Text("退房　${stay.name}") }
+    }
+    arriving.forEach { stay ->
+        TextButton({ stayId = stay.id }) { Text("入住　${stay.name}") }
+    }
     events.forEach { (point, ride) ->
         val action = when {
             ride.flight -> if (point == ride.start) "出發" else "抵達"
@@ -167,6 +204,44 @@ private fun RideForm(repository: TravelRepository, ride: Transport, tripName: St
                     back()
                     null
                 } else "找不到這筆交通"
+            }
+        }
+    }
+}
+
+@Composable
+private fun StayForm(repository: TravelRepository, stay: Stay, hotels: List<Stay>, tripName: String,
+                     back: () -> Unit, select: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(stay.name) }
+    var address by rememberSaveable { mutableStateOf(stay.address) }
+    var start by rememberSaveable { mutableStateOf(stay.checkIn) }
+    var end by rememberSaveable { mutableStateOf(stay.checkOut) }
+    var deleting by remember { mutableStateOf(false) }
+    Page(if (stay.id == 0L) "新增住宿" else "編輯住宿", tripName) {
+        Field("住宿名稱", name) { name = it }
+        Field("住宿地址", address) { address = it }
+        Field("入住日 YYYY-MM-DD", start) { start = it }
+        Field("退房日 YYYY-MM-DD", end) { end = it }
+        if (validStay(start, end)) {
+            hotels.filter { it.id != stay.id && overlaps(start, end, it.checkIn, it.checkOut) }
+                .forEach { Text("與「${it.name}」住宿重疊，儲存會保留兩筆。", color = MaterialTheme.colorScheme.error) }
+        }
+        SaveActions(back) {
+            val error = repository.save(stay.copy(name = name.trim(), address = address.trim(),
+                checkIn = start, checkOut = end))
+            if (error == null) select(start)
+            error
+        }
+        if (stay.id != 0L) {
+            TextButton({ deleting = true }) { Text("移除住宿", color = MaterialTheme.colorScheme.error) }
+        }
+        if (deleting) {
+            DeleteDialog("移除「${stay.name}」${stay.checkIn} 至 ${stay.checkOut} 的整筆住宿？",
+                { deleting = false }) {
+                if (repository.remove(stay) == 1) {
+                    back()
+                    null
+                } else "找不到這筆住宿"
             }
         }
     }

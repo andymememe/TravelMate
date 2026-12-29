@@ -100,7 +100,7 @@ private fun TravelApp(model: TravelModel) {
                 var count by remember(trip.id) { mutableStateOf<Counts?>(null) }
                 LaunchedEffect(trip.id) { count = model.repository.counts(trip) }
                 count?.let { total ->
-                    DeleteDialog("刪除「${trip.name}」？\n${trip.start} 至 ${trip.end}\n將一併刪除 ${total.stops} 筆活動、${total.rides} 筆交通，無法復原。",
+                    DeleteDialog("刪除「${trip.name}」？\n${trip.start} 至 ${trip.end}\n將一併刪除 ${total.stops} 筆活動、${total.rides} 筆交通、${total.stays} 筆住宿，無法復原。",
                         { deleting = false }) {
                         if (model.repository.remove(trip, total) == 1) null else {
                             count = model.repository.counts(trip)

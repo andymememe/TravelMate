@@ -37,7 +37,17 @@ data class Transport(
     @PrimaryKey(autoGenerate = true) val id: Long = 0
 )
 
-data class Counts(val stops: Int, val rides: Int)
+@Entity(
+    foreignKeys = [ForeignKey(entity = Trip::class, parentColumns = ["id"],
+        childColumns = ["tripId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("tripId")]
+)
+data class Stay(
+    val tripId: Long, val name: String, val address: String, val checkIn: String, val checkOut: String,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0
+)
+
+data class Counts(val stops: Int, val rides: Int, val stays: Int)
 
 @Dao
 abstract class TripDao {
@@ -63,6 +73,11 @@ abstract class TripDao {
         for (ride in transports(trip.id)) {
             for (point in listOf(ride.start, ride.end)) {
                 if (point.day !in trip.start..trip.end) bookings.add("${point.day}　${ride.number}　${point.place}")
+            }
+        }
+        for (stay in staysForTrip(trip.id)) {
+            for (day in listOf(stay.checkIn, stay.checkOut)) {
+                if (day !in trip.start..trip.end) bookings.add("$day　${stay.name}")
             }
         }
         if (bookings.isNotEmpty()) {
@@ -128,8 +143,35 @@ abstract class TripDao {
     @Query("DELETE FROM Transport WHERE tripId=:tripId AND id=:id")
     abstract suspend fun deleteRide(tripId: Long, id: Long): Int
 
+    @Query("SELECT * FROM Stay WHERE tripId=:tripId ORDER BY checkIn, id")
+    abstract fun stays(tripId: Long): Flow<List<Stay>>
+
+    @Query("SELECT * FROM Stay WHERE tripId=:tripId")
+    protected abstract suspend fun staysForTrip(tripId: Long): List<Stay>
+
+    @Insert
+    protected abstract suspend fun insertStay(stay: Stay)
+
+    @Update
+    protected abstract suspend fun updateStay(stay: Stay)
+
+    @Transaction
+    open suspend fun saveStay(stay: Stay): String? {
+        val owner = trip(stay.tripId) ?: return "找不到這趟旅行"
+        if (stay.checkIn < owner.start || stay.checkOut > owner.end)
+            return "住宿日期須在 ${owner.start} 至 ${owner.end} 之間"
+        if (stay.id == 0L) insertStay(stay)
+        else if (staysForTrip(owner.id).any { it.id == stay.id }) updateStay(stay)
+        else return "找不到這筆住宿"
+        return null
+    }
+
+    @Query("DELETE FROM Stay WHERE tripId=:tripId AND id=:id")
+    abstract suspend fun deleteStay(tripId: Long, id: Long): Int
+
     @Query("""SELECT (SELECT count(*) FROM Stop WHERE tripId=:tripId) AS stops,
-        (SELECT count(*) FROM Transport WHERE tripId=:tripId) AS rides""")
+        (SELECT count(*) FROM Transport WHERE tripId=:tripId) AS rides,
+        (SELECT count(*) FROM Stay WHERE tripId=:tripId) AS stays""")
     abstract suspend fun counts(tripId: Long): Counts
 
     @Query("DELETE FROM Trip WHERE id=:tripId")
@@ -140,8 +182,9 @@ abstract class TripDao {
         if (counts(tripId) == expected) deleteTripRow(tripId) else 0
 }
 
-@Database(entities = [Trip::class, Stop::class, Transport::class], version = 3,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)])
+@Database(entities = [Trip::class, Stop::class, Transport::class, Stay::class], version = 4,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4)])
 abstract class TravelDatabase : RoomDatabase() {
     abstract fun dao(): TripDao
 }
@@ -174,6 +217,14 @@ class TravelRepository(private val dao: TripDao) {
         return dao.saveRide(ride)
     }
     suspend fun remove(ride: Transport) = dao.deleteRide(ride.tripId, ride.id)
+    fun stays(tripId: Long) = dao.stays(tripId)
+    suspend fun save(stay: Stay): String? = when {
+        stay.name.isBlank() || stay.address.isBlank() -> "請填寫住宿名稱與地址"
+        !validStay(stay.checkIn, stay.checkOut) -> "請確認日期，退房日須晚於入住日"
+        else -> dao.saveStay(stay)
+    }
+    suspend fun remove(stay: Stay) = dao.deleteStay(stay.tripId, stay.id)
+
     suspend fun counts(trip: Trip) = dao.counts(trip.id)
 
     suspend fun remove(trip: Trip, count: Counts) = dao.deleteTrip(trip.id, count)
